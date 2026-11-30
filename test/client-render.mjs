@@ -383,9 +383,14 @@ assert.ok(scan().some((text) => text.includes('显示 DEBUG 按钮')), 'debug to
 assert.ok(scan().some((text) => text.includes('用户交流群')), 'community QR section renders')
 const qrImage = findNode(lastTree, (node) => node.type === 'img' && node.props?.src === 'https://raw.githubusercontent.com/hAcKlyc/dsh-zsearch/main/docs/wechat-group.jpg')
 assert.ok(qrImage, 'community QR uses the remote GitHub image')
+assert.ok(!scan().some((text) => text.includes('微信扫码加入')), 'community QR caption is removed')
 qrImage.props.onError()
 schedule()
 assert.ok(!scan().some((text) => text.includes('用户交流群')), 'failed remote QR hides the whole section')
+
+props = { ...props, setup: { version: '9.9.9' } }
+schedule()
+assert.ok(scan().some((text) => text.includes('dsh-zsearch 9.9.9')), 'about block shows the host-reported version')
 
 slots.length = 0
 component = Setup

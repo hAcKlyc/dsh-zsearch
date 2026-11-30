@@ -18,6 +18,13 @@ const AVATAR_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 let manifestCache = { at: 0, value: null }
 const searchCache = new Map()
 const avatarCache = new Map()
+const PLUGIN_VERSION = (() => {
+  try {
+    return String(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))?.version ?? '')
+  } catch {
+    return ''
+  }
+})()
 const PLUGIN_CATALOG = (() => {
   try {
     const data = JSON.parse(readFileSync(new URL('./data/plugins.json', import.meta.url), 'utf8'))
@@ -1498,7 +1505,7 @@ export function apply(ctx, config = {}) {
         } catch {
           manifest = null
         }
-        sendJson(res, 200, { skill, cli, auth, manifest, debug })
+        sendJson(res, 200, { skill, cli, auth, manifest, version: PLUGIN_VERSION, debug })
         return
       }
       if (url.pathname === '/zsearch/api/setup/install') {
@@ -1585,7 +1592,7 @@ export function apply(ctx, config = {}) {
         return
       }
       if (url.pathname === '/zsearch/api/health') {
-        sendJson(res, 200, { ok: true, cliPath: await getCli(), debug, secretMode })
+        sendJson(res, 200, { ok: true, version: PLUGIN_VERSION, cliPath: await getCli(), debug, secretMode })
         return
       }
       if (url.pathname === '/zsearch/api/diagnostics') {

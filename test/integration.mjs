@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
+
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
 const FAKE_CLI = `#!/usr/bin/env node
 const args = process.argv.slice(2)
@@ -592,6 +594,10 @@ async function main() {
   assert.equal(byName(infoErrorRun.events, 'done')[0].answer.finish, 'stop')
   assert.ok(infoErrorCalls.efforts.length >= 3 && infoErrorCalls.efforts.every((effort) => effort === undefined))
   assert.equal(infoErrorCalls.modelInfo, infoErrorCalls.efforts.length, 'failed metadata lookup is never cached')
+
+  const health = await runJson(offSupported.state.registered.handler, '/zsearch/api/health')
+  assert.equal(health.ok, true)
+  assert.equal(health.version, pkg.version, 'health reports the installed package version')
 
   console.log('server integration ok')
   console.log(`  calls: expand=${calls.expand} curate=${calls.curate} answer=${calls.answer} backfill=${calls.backfill}`)
