@@ -11,7 +11,7 @@
 [![dsh-plugin](https://img.shields.io/badge/topic-dsh--plugin-0e7490)](https://github.com/topics/dsh-plugin)
 
 版本 **0.3.4** · Apache-2.0 · 适用于 DSH `>=0.2.2-rc.1 <0.3.0`
-npm 已发布：[dsh-zsearch](https://www.npmjs.com/package/dsh-zsearch)；也提供 [GitHub Release](https://github.com/hAcKlyc/dsh-zsearch/releases/tag/v0.3.0) 和源码安装。
+npm 已发布：[dsh-zsearch](https://www.npmjs.com/package/dsh-zsearch)；也提供 [GitHub Release](https://github.com/hAcKlyc/dsh-zsearch/releases/tag/v0.3.4) 和源码安装。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/hAcKlyc/dsh-zsearch/main/docs/wechat-group.jpg" width="260" alt="dsh-zsearch 用户交流群二维码">
@@ -107,8 +107,8 @@ dsh plugin --profile <profile> remove dsh-zsearch
 
 ### 从 GitHub Release 安装
 
-1. 下载 [dsh-zsearch-0.3.0.tgz](https://github.com/hAcKlyc/dsh-zsearch/releases/download/v0.3.0/dsh-zsearch-0.3.0.tgz)。
-2. 桌面端：**Plugins → Add plugin**，选择该 tarball；CLI：`dsh plugin --profile <profile> add ./dsh-zsearch-0.3.0.tgz`。
+1. 下载 [dsh-zsearch-0.3.4.tgz](https://github.com/hAcKlyc/dsh-zsearch/releases/download/v0.3.4/dsh-zsearch-0.3.4.tgz)。
+2. 桌面端：**Plugins → Add plugin**，选择该 tarball；CLI：`dsh plugin --profile <profile> add ./dsh-zsearch-0.3.4.tgz`。
 3. 安装后重启 DSH。
 
 ### 从源码安装
