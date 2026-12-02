@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { createLogStore, exportFileName } from './lib/logs.js'
 
 export const name = 'dsh-zsearch'
 export const inject = ['webServer']
@@ -39,6 +40,41 @@ const PLUGIN_CATALOG = (() => {
   }
 })()
 let secretMode = 'unknown'
+let logStore = null
+
+// Module-level sink so pipeline helpers (LLM streaming, retrieval) can log
+// without threading a logger through every call. `apply()` installs it.
+function logAt(level, event, fields) {
+  if (!logStore) return
+  try { logStore.record(level, event, fields) } catch { /* logging must never break a search */ }
+}
+
+// The Desktop host may not export DSH_INSTALL_DIR, so also try the app archive;
+// an unknown version degrades to a plain "DSH" label rather than "未知版本".
+function readDshVersion() {
+  const candidates = []
+  if (process.env.DSH_INSTALL_DIR) candidates.push(join(process.env.DSH_INSTALL_DIR, 'package.json'))
+  if (process.resourcesPath) candidates.push(join(process.resourcesPath, 'app.asar', 'package.json'))
+  for (const file of candidates) {
+    try {
+      const value = JSON.parse(readFileSync(file, 'utf8'))
+      if (value?.version) return String(value.version)
+    } catch { /* try the next location */ }
+  }
+  return ''
+}
+
+// Setup detection spawns the CLI; an export must not wait on a hung binary.
+function withTimeout(promise, ms, fallback) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms)
+    timer.unref?.()
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value) },
+      () => { clearTimeout(timer); resolve(fallback) },
+    )
+  })
+}
 
 function pluginSpec(plugin) {
   if (plugin?.npm) return plugin.npm
@@ -381,6 +417,43 @@ async function authInfo(binary) {
   }
 }
 
+const AUTH_PROBE_TTL_MS = 3 * 60_000
+let authProbeCache = { at: 0, path: '', value: null }
+
+// `quota` validates the stored Secret without consuming any business quota
+// (an invalid Secret answers `Code 20001`), so it doubles as a free probe.
+// `auth status --verify` would spend one creator call per check instead.
+export async function probeAuth(binary) {
+  if (!binary) return { verified: 'missing' }
+  if (authProbeCache.path === binary && Date.now() - authProbeCache.at < AUTH_PROBE_TTL_MS) {
+    return authProbeCache.value
+  }
+  let value = { verified: 'unknown' }
+  const { stdout } = await run(binary, ['quota'], 12_000)
+  try {
+    const parsed = JSON.parse(String(stdout ?? '').trim())
+    if (parsed?.Code === 0) {
+      value = { verified: 'valid', ...quotaSummary(parsed.Data) }
+    } else if (parsed?.Code === 20001) {
+      value = { verified: 'invalid' }
+    }
+  } catch { /* unreadable output stays unknown; do not claim either way */ }
+  authProbeCache = { at: Date.now(), path: binary, value }
+  return value
+}
+
+// Search quota is the number that explains a sudden 30002, so surface just the
+// two search buckets, taking the smaller remainder of the pair.
+function quotaSummary(data) {
+  if (!Array.isArray(data)) return {}
+  const rows = data.filter((row) => row?.APIID === 'zhihu_search' || row?.APIID === 'global_search')
+  if (!rows.length) return {}
+  const remaining = Math.min(...rows.map((row) => Number(row.RemainingQuota)))
+  const total = Math.min(...rows.map((row) => Number(row.TotalQuota)))
+  if (!Number.isFinite(remaining) || !Number.isFinite(total)) return {}
+  return { quota: { remaining, total } }
+}
+
 function sha256(buffer) {
   return createHash('sha256').update(buffer).digest('hex')
 }
@@ -449,15 +522,36 @@ async function installToolchain(configPath, emit, dryRun) {
   }
 }
 
+// A CLI search fails in four observable ways: it cannot run, it reports a
+// CLI-level error object, it returns a server error code, or it returns
+// something that is not JSON. All of them used to collapse into an empty list,
+// which made a broken credential look exactly like a genuinely empty search.
+// Return the failure beside the items so callers can log it.
 async function searchOnce(cliPath, kind, query, count) {
-  const { error, stdout } = await run(cliPath, ['search', kind, '--query', query, '--count', String(count)], 25_000)
-  if (error && !stdout) return []
-  try {
-    const payload = JSON.parse(stdout)
-    if (payload?.Code !== 0) return []
-    return payload?.Data?.Items ?? []
-  } catch {
-    return []
+  const { error, stdout, stderr } = await run(cliPath, ['search', kind, '--query', query, '--count', String(count)], 25_000)
+  const raw = String(stdout ?? '').trim()
+  let payload = null
+  try { payload = JSON.parse(raw) } catch { payload = null }
+  if (payload && payload.ok === false && payload.error) {
+    return {
+      items: [],
+      error: { code: String(payload.error.code ?? 'CLI_ERROR'), message: String(payload.error.message ?? '') },
+    }
+  }
+  if (payload && payload.Code !== undefined && payload.Code !== 0) {
+    return {
+      items: [],
+      error: { code: `Code ${payload.Code}`, message: String(payload.Message ?? '').slice(0, 300) },
+    }
+  }
+  if (payload) return { items: payload?.Data?.Items ?? [], error: null }
+  const detail = String(stderr ?? '').trim() || String(error?.message ?? '') || raw
+  return {
+    items: [],
+    error: {
+      code: error?.killed ? 'TIMEOUT' : error ? 'CLI_FAILED' : 'BAD_OUTPUT',
+      message: String(detail).slice(0, 300),
+    },
   }
 }
 
@@ -536,14 +630,22 @@ function rankCandidates(items, queries, perHost = 0) {
 
 function collectZhihu(cliPath, queries) {
   return Promise.all(queries.map((query) => searchOnce(cliPath, 'zhihu', query, 10)))
-    .then((groups) => groups.flat().map(toZhihuItem))
+    .then((results) => ({
+      items: results.flatMap((result) => result.items).map(toZhihuItem),
+      errors: results.map((result) => result.error).filter(Boolean),
+      calls: results.length,
+    }))
 }
 
 function collectWeb(cliPath, queries) {
   return Promise.all(queries.map((query) => searchOnce(cliPath, 'global', query, 10)))
-    .then((groups) => groups.flat()
-      .map(toWebItem)
-      .filter((item) => item.host && !isZhihuHost(item.host) && !/标签|归档|分类|tag|category/i.test(item.title ?? '')))
+    .then((results) => ({
+      items: results.flatMap((result) => result.items)
+        .map(toWebItem)
+        .filter((item) => item.host && !isZhihuHost(item.host) && !/标签|归档|分类|tag|category/i.test(item.title ?? '')),
+      errors: results.map((result) => result.error).filter(Boolean),
+      calls: results.length,
+    }))
 }
 
 const EFFORT_TTL_MS = 5 * 60_000
@@ -619,15 +721,16 @@ async function streamText(ctx, { system, prompt, maxTokens, timeoutMs, reasoning
       else if (chunk?.type === 'finish') finish = chunk.reason
     }
     if (finish && finish.kind !== 'stop') {
-      console.warn(
-        `[zsearch] ${label} finish=${finish.kind}`
-        + ` chars=${text.length}`
-        + (finish.failure?.code ? ` code=${finish.failure.code}` : '')
-        + (finish.failure?.message ? ` message=${finish.failure.message}` : ''),
-      )
+      logAt('warn', 'llm.finish', {
+        label,
+        kind: finish.kind,
+        chars: text.length,
+        code: finish.failure?.code,
+        message: finish.failure?.message,
+      })
     }
   } catch (error) {
-    console.warn(`[zsearch] ${label} stream error: ${error?.message ?? error}`)
+    logAt('error', 'llm.stream', { label, message: String(error?.message ?? error) })
     return null
   } finally {
     clearTimeout(timer)
@@ -684,6 +787,17 @@ function answerPrompt(query, candidates, context = '') {
     return `[${item.candidateId}] ${meta}｜${item.title}\n正文：${item.text}`
   })
   return [...head, `问题：${query}`, '', `证据（共 ${candidates.length} 条，编号即候选编号）：`, evidence.join('\n\n')].join('\n')
+}
+
+function retrievalFailureText(errors) {
+  const first = Array.isArray(errors) ? errors[0] : null
+  const code = String(first?.code ?? '')
+  if (/20001|AUTH/i.test(code)) return 'Access Secret 已失效'
+  if (/30002/.test(code)) return '今日检索额度已用完'
+  if (/30001/.test(code)) return '请求过于频繁'
+  if (/NETWORK|TIMEOUT/i.test(code)) return '连不上知乎开放平台'
+  if (/CLI|BAD_OUTPUT/i.test(code)) return '检索组件没有正常返回'
+  return String(first?.message ?? '').trim() || '检索服务没有返回结果'
 }
 
 const ANSWER_TOTAL_TIMEOUT_MS = 180_000
@@ -1073,8 +1187,33 @@ export function apply(ctx, config = {}) {
     cliCache = { at: Date.now(), path: found.found ? found.path : '' }
     return cliCache.path
   }
+  const readSetup = async () => {
+    const cli = await detectCli(currentCliPath())
+    const auth = await authInfo(cli.found ? cli.path : null)
+    const workspaceDirs = registeredWorkspaceDirs(ctx)
+    const skillCwds = [process.cwd(), config.projectDir, ...workspaceDirs].filter(Boolean)
+    const skill = await detectSkillViaRegistry(ctx, skillCwds)
+      ?? detectSkill([config.projectDir, ...workspaceDirs].filter(Boolean))
+    return { cli, auth, skill }
+  }
   const ttlMs = Number(config.cacheMinutes ?? 10) * 60_000
   const debug = config.debug === true
+  const logLevel = ['error', 'warn', 'info', 'debug'].includes(config.logLevel)
+    ? config.logLevel
+    : (debug ? 'debug' : 'info')
+  const hostLogger = (() => {
+    try { return typeof ctx.logger === 'function' ? ctx.logger('dsh-zsearch') : null } catch { return null }
+  })()
+  const logs = createLogStore({
+    dir: config.logDir,
+    level: logLevel,
+    onRecord: (entry) => {
+      // Mirror into the Cordis logger so DSH's own buffers see the same events.
+      try { hostLogger?.[entry.level]?.(`${entry.event} %o`, entry.fields ?? {}) } catch { /* optional */ }
+    },
+  })
+  // Pipeline helpers are module-level; they read this sink.
+  logStore = logs
   const diagnostics = []
   const noteDiagnostic = (entry) => {
     diagnostics.unshift({ at: new Date().toISOString(), ...entry })
@@ -1096,16 +1235,65 @@ export function apply(ctx, config = {}) {
       return { value: cached.value, cached: true, key }
     }
     const binary = await getCli()
-    if (!binary) return { error: '未检测到 zhihu-cli，请先在引导页安装', key, cached: false }
+    if (!binary) {
+      logAt('error', 'retrieve.no-cli')
+      return { error: '未检测到 zhihu-cli，请先在引导页安装', key, cached: false }
+    }
     const variants = await expandQueries(ctx, query, context)
     const queries = [...new Set([query, ...variants])].slice(0, 5)
+    const retrieveStarted = Date.now()
     const [zhihuRaw, webRaw] = await Promise.all([
       collectZhihu(binary, queries),
       collectWeb(binary, queries),
     ])
-    const zhihu = rankCandidates(dedupe(zhihuRaw).filter(usableCandidate), queries).slice(0, 50)
-    const web = rankCandidates(dedupe(webRaw).filter(usableCandidate), queries, 2).slice(0, 20)
+    const retrieveMs = Date.now() - retrieveStarted
+    const errors = [
+      ...zhihuRaw.errors.map((error) => ({ ...error, source: 'zhihu' })),
+      ...webRaw.errors.map((error) => ({ ...error, source: 'web' })),
+    ]
+    logAt('info', 'retrieve.sources', {
+      queries: queries.length,
+      zhihuCalls: zhihuRaw.calls,
+      zhihuItems: zhihuRaw.items.length,
+      zhihuErrors: zhihuRaw.errors.length,
+      webCalls: webRaw.calls,
+      webItems: webRaw.items.length,
+      webErrors: webRaw.errors.length,
+      ms: retrieveMs,
+    })
+    // One line per distinct failure keeps a dead credential from flooding the
+    // timeline with ten identical rows.
+    const totalCalls = zhihuRaw.calls + webRaw.calls
+    // Every call failing means the user got nothing at all: that is an error,
+    // not a degraded-but-usable search.
+    const allFailed = errors.length > 0 && errors.length === totalCalls
+    const failureLevel = allFailed ? 'error' : 'warn'
+    const grouped = new Map()
+    for (const error of errors) {
+      const id = `${error.source}:${error.code}`
+      const seen = grouped.get(id)
+      if (seen) seen.count += 1
+      else grouped.set(id, { ...error, count: 1 })
+    }
+    for (const error of grouped.values()) {
+      logAt(failureLevel, 'retrieve.error', {
+        source: error.source,
+        code: error.code,
+        count: error.count,
+        message: error.message,
+      })
+    }
+    const zhihu = rankCandidates(dedupe(zhihuRaw.items).filter(usableCandidate), queries).slice(0, 50)
+    const web = rankCandidates(dedupe(webRaw.items).filter(usableCandidate), queries, 2).slice(0, 20)
     const candidates = [...zhihu, ...web].map((item, index) => ({ ...item, candidateId: index + 1 }))
+    if (!candidates.length) {
+      logAt('warn', 'retrieve.empty', {
+        q: query.slice(0, 80),
+        zhihuItems: zhihuRaw.items.length,
+        webItems: webRaw.items.length,
+        errors: errors.length,
+      })
+    }
     return {
       cached: false,
       key,
@@ -1115,6 +1303,8 @@ export function apply(ctx, config = {}) {
         zhihu: zhihu.length,
         web: web.length,
         candidates,
+        allFailed,
+        errors: errors.slice(0, 6),
         cards: [],
         topic: '',
         source: 'pending',
@@ -1162,6 +1352,7 @@ export function apply(ctx, config = {}) {
         || url.pathname === '/zsearch/api/setup/secret'
         || url.pathname === '/zsearch/api/setup/status'
         || url.pathname === '/zsearch/api/diagnostics'
+        || url.pathname === '/zsearch/api/logs/export'
         || url.pathname === '/zsearch/api/plugins/install'
         || url.pathname === '/zsearch/api/plugins/install/inspect'
         || url.pathname === '/zsearch/api/stream'
@@ -1293,6 +1484,12 @@ export function apply(ctx, config = {}) {
               source: result.cached ? value.source : 'pending',
               topic: result.cached ? value.topic : '',
               cached: result.cached,
+              allFailed: value.allFailed === true,
+              errors: (value.errors ?? []).map((error) => ({
+                source: error.source,
+                code: error.code,
+                message: String(error.message ?? '').slice(0, 160),
+              })),
             })
 
             // Curation (right column) and the answer (left column) run at the same
@@ -1304,7 +1501,11 @@ export function apply(ctx, config = {}) {
                 curation = { cards: value.cards, topic: value.topic, source: value.source }
               } else {
                 curation = await curate(query, value.candidates, context)
-                remember(result.key, { ...value, ...curation, curated: true })
+                // A total failure is not an answer worth caching: the retry button
+                // must reach the CLI again instead of replaying the same emptiness.
+                if (value.candidates.length > 0 || !(value.errors?.length > 0)) {
+                  remember(result.key, { ...value, ...curation, curated: true })
+                }
               }
               curationMs = Date.now() - curationStartedAt
               if (!closed) send('topic', { topic: curation.topic || '', source: curation.source })
@@ -1318,6 +1519,20 @@ export function apply(ctx, config = {}) {
 
             const answerTask = (async () => {
               const answerStartedAt = Date.now()
+              // A broken retrieval must say what broke, not let the model write
+              // "the sources are insufficient" as if the search had worked.
+              if (value.allFailed === true) {
+                const text = `这次检索没有完成：${retrievalFailureText(value.errors)}。可以点右上角查看详情，或直接重试。`
+                if (!closed) send('answer', { t: text })
+                return {
+                  text,
+                  finish: { kind: 'stop' },
+                  usage: null,
+                  attempts: 0,
+                  attemptsDetail: [],
+                  elapsedMs: Date.now() - answerStartedAt,
+                }
+              }
               const attemptsDetail = []
               let text = ''
               let finish = null
@@ -1367,7 +1582,7 @@ export function apply(ctx, config = {}) {
                 // Empty answer is never useful. Retry transient errors once; an empty
                 // max-tokens stop gets one retry with a larger output budget.
                 if (attempt < 2 && finish.kind !== 'aborted') {
-                  console.warn(`[zsearch] answer empty (${finish.kind}); retrying once at maxTokens=${maxTokens}`)
+                  logAt('warn', 'answer.retry', { kind: finish.kind, attempt, maxTokens })
                   await new Promise((resolve) => setTimeout(resolve, 400))
                 } else {
                   break
@@ -1390,11 +1605,13 @@ export function apply(ctx, config = {}) {
             const finish = answer.finish
             const failure = finish?.failure ?? null
             if (finish?.kind && finish.kind !== 'stop') {
-              console.warn(
-                `[zsearch] answer finish=${finish.kind} query="${query}" chars=${answerText.length}`
-                + (failure?.code ? ` code=${failure.code}` : '')
-                + (failure?.message ? ` message=${failure.message}` : ''),
-              )
+              logAt('warn', 'answer.finish', {
+                kind: finish.kind,
+                q: query.slice(0, 80),
+                chars: answerText.length,
+                code: failure?.code,
+                message: failure?.message,
+              })
             }
             if (!closed) {
               if (!answerText.trim()) {
@@ -1452,6 +1669,7 @@ export function apply(ctx, config = {}) {
                   cards: cards.length,
                   cited: cited.length,
                   backfilled,
+                  errors: value.errors ?? [],
                   answerChars: answerText.length,
                   attempts: answer.attempts,
                   finish: answerInfo.finish,
@@ -1468,18 +1686,22 @@ export function apply(ctx, config = {}) {
                   },
                   elapsedMs: Date.now() - startedAt,
                 })
-                if (debug) {
-                  console.log(
-                    `[zsearch] ${query} cached=${result.cached} candidates=${value.candidates.length}`
-                    + ` cards=${cards.length} cited=${cited.length} backfilled=${backfilled}`
-                    + ` finish=${answerInfo.finish} attempts=${answer.attempts}`
-                    + ` outputTokens=${answer.usage?.outputTokens ?? '?'}`
-                    + ` reasoningTokens=${answer.usage?.reasoningTokens ?? '?'}`
-                    + ` first=${firstAnswerMs ?? '?'}ms retrieve=${retrieveMs ?? '?'}ms`
-                    + ` curate=${curationMs ?? '?'}ms answer=${answerMs ?? '?'}ms`
-                    + ` total=${Date.now() - startedAt}ms`,
-                  )
-                }
+                logAt('info', 'retrieve.done', {
+                  q: query.slice(0, 80),
+                  cached: result.cached,
+                  candidates: value.candidates.length,
+                  cards: cards.length,
+                  cited: cited.length,
+                  backfilled,
+                  attempts: answer.attempts,
+                  finish: answerInfo.finish,
+                  tokens: answer.usage?.outputTokens,
+                  retrieveMs,
+                  curationMs,
+                  firstMs: firstAnswerMs,
+                  answerMs,
+                  totalMs: Date.now() - startedAt,
+                })
               }
             }
           }
@@ -1492,12 +1714,8 @@ export function apply(ctx, config = {}) {
         return
       }
       if (url.pathname === '/zsearch/api/setup/status') {
-        const cli = await detectCli(currentCliPath())
-        const auth = await authInfo(cli.found ? cli.path : null)
-        const workspaceDirs = registeredWorkspaceDirs(ctx)
-        const skillCwds = [process.cwd(), config.projectDir, ...workspaceDirs].filter(Boolean)
-        const skill = await detectSkillViaRegistry(ctx, skillCwds)
-          ?? detectSkill([config.projectDir, ...workspaceDirs].filter(Boolean))
+        const { cli, auth, skill } = await readSetup()
+        const probe = auth.configured ? await probeAuth(cli.path) : { verified: 'missing' }
         let manifest = null
         try {
           const m = await getManifest()
@@ -1505,7 +1723,10 @@ export function apply(ctx, config = {}) {
         } catch {
           manifest = null
         }
-        sendJson(res, 200, { skill, cli, auth, manifest, version: PLUGIN_VERSION, debug })
+        sendJson(res, 200, {
+          skill, cli, manifest, version: PLUGIN_VERSION, debug,
+          auth: { ...auth, verified: probe.verified, quota: probe.quota ?? null },
+        })
         return
       }
       if (url.pathname === '/zsearch/api/setup/install') {
@@ -1526,6 +1747,7 @@ export function apply(ctx, config = {}) {
             cliCache = { at: 0, path: '' }
           }
         } catch (error) {
+          logAt('error', 'install.fail', { message: String(error?.message ?? error) })
           emit('failure', { message: String(error?.message ?? error) })
         }
         res.end()
@@ -1551,6 +1773,7 @@ export function apply(ctx, config = {}) {
         try { parsed = JSON.parse((saved.stdout ?? '').trim().split('\n').pop() ?? '{}') } catch { parsed = null }
         if (parsed?.ok) {
           cliCache = { at: Date.now(), path: cli.path }
+          authProbeCache = { at: 0, path: '', value: null }
           secretMode = 'keychain'
           delete process.env[SECRET_REF]
           sendJson(res, 200, { ok: true, source: parsed.credential?.source ?? 'keychain', masked: parsed.credential?.masked ?? null })
@@ -1564,6 +1787,7 @@ export function apply(ctx, config = {}) {
             try {
               await credentials.set(SECRET_REF, secret)
               process.env[SECRET_REF] = secret
+              authProbeCache = { at: 0, path: '', value: null }
               secretMode = 'env'
               sendJson(res, 200, { ok: true, source: 'host-credentials', masked: `***${secret.slice(-4)}` })
               return
@@ -1599,8 +1823,36 @@ export function apply(ctx, config = {}) {
         sendJson(res, 200, { ok: true, items: diagnostics })
         return
       }
+      if (url.pathname === '/zsearch/api/logs/export' && (req.method === 'GET' || req.method === 'HEAD')) {
+        const exportedAt = Date.now()
+        const setup = await withTimeout(readSetup(), 2500, null)
+        const dshVersion = readDshVersion()
+        const text = await logs.exportText({
+          version: PLUGIN_VERSION,
+          dsh: dshVersion,
+          platform: process.platform,
+          arch: process.arch,
+          cli: setup?.cli?.found ? `zhihu-cli ${setup.cli.version ?? '已安装'}` : '未检测到',
+          skill: setup?.skill?.found ? String(setup.skill.version ?? '已安装') : '未检测到',
+          skillPath: setup?.skill?.found ? String(setup.skill.path ?? '') : '',
+          lastRun: diagnostics[0] ?? null,
+        })
+        logAt('info', 'logs.export', { bytes: Buffer.byteLength(text), entries: logs.stats().entries })
+        const filename = exportFileName(exportedAt)
+        res.writeHead(200, {
+          'content-type': 'text/plain; charset=utf-8',
+          'content-disposition': `attachment; filename="${filename}"`,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'content-length': Buffer.byteLength(text),
+        })
+        res.end(req.method === 'HEAD' ? undefined : text)
+        return
+      }
+      logAt('debug', 'route.not-found', { path: url.pathname })
       sendJson(res, 404, { error: 'not_found', path: url.pathname })
     } catch (error) {
+      logAt('error', 'route.fail', { path: url.pathname, message: String(error?.message ?? error) })
       sendJson(res, 500, { error: 'internal_error', message: String(error?.message ?? error) })
     }
   }

@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
       chat: [['path', { d: 'M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 20 12z' }]],
       info: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 11v5M12 8h.01' }]],
       quote: [['path', { d: 'M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6' }]],
+      alert: [['path', { d: 'M12 3.2 2.8 19.5h18.4L12 3.2z' }], ['path', { d: 'M12 9v4.6M12 16.4h.01' }]],
       settings: [['path', { d: 'M4 6h8M16 6h4M4 12h2M10 12h10M4 18h8M16 18h4' }], ['circle', { cx: 14, cy: 6, r: 2 }], ['circle', { cx: 8, cy: 12, r: 2 }], ['circle', { cx: 14, cy: 18, r: 2 }]],
     }
 
@@ -478,6 +479,28 @@ body[data-ds-dark-theme] .zs-root.zs-theme-light {
 .zs-dot { width:6px; height:6px; border-radius:50%; background:var(--zs-ink-3); }
 .zs-dot.z { background:var(--zs-brand); } .zs-dot.w { background:#8B7CF6; }
 .zs-stats.live { color:var(--zs-ink-2); padding:0 12px; gap:8px; }
+.zs-health-wrap { position:relative; display:inline-flex; margin-left:2px; }
+.zs-health { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; border:0; border-radius:6px;
+  background:transparent; color:var(--zs-err); cursor:pointer; }
+.zs-health.warn { color:var(--dsw-alias-state-warn-primary,#B45309); }
+.zs-health:hover { background:var(--zs-hover); }
+.zs-health-pop { position:absolute; right:0; top:calc(100% + 8px); z-index:30; width:262px; padding:10px 12px;
+  border-radius:12px; background:var(--zs-surface); color:var(--zs-ink-2);
+  box-shadow:0 0 0 .5px var(--zs-line-2), 0 14px 32px -14px rgba(0,0,0,.4); }
+.zs-health-title { display:block; margin-bottom:3px; font-size:11px; font-weight:600; color:var(--zs-ink); }
+.zs-health-row { display:flex; align-items:center; gap:6px; padding:3px 0; font-size:11px; }
+.zs-health-row .zs-ico { flex:none; color:var(--zs-ok); }
+.zs-health-row.bad .zs-ico { color:var(--zs-err); }
+.zs-health-label { color:var(--zs-ink-2); }
+.zs-health-value { margin-left:auto; max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color:var(--zs-ink-3); }
+.zs-health-row.bad .zs-health-value { color:var(--zs-ink); }
+.zs-health-actions { display:flex; gap:12px; margin-top:8px; padding-top:8px; border-top:.5px solid var(--zs-line-2); }
+.zs-health-actions button, .zs-health-actions a { padding:0; border:0; background:none; font-size:11px; font-weight:600;
+  color:var(--zs-ink); text-decoration:none; cursor:pointer; }
+.zs-health-actions a { color:var(--zs-ink-3); }
+.zs-health-actions button:hover, .zs-health-actions a:hover { color:var(--zs-brand); }
+.zs-state-ico.bad { color:var(--zs-err); }
 .zs-spin { width:12px; height:12px; border-radius:50%; border:1.6px solid var(--zs-brand-ring); border-top-color:var(--zs-brand); animation:zs-rot .8s linear infinite; }
 @keyframes zs-rot { to { transform:rotate(360deg) } }
 .zs-progress { position:absolute; left:0; right:0; bottom:-1px; height:2px; overflow:hidden; pointer-events:none; }
@@ -715,6 +738,10 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
 .zs-set-actions button, .zs-set-danger { height:27px; padding:0 10px; border:0; border-radius:8px; cursor:pointer;
   background:var(--zs-sunken); color:var(--zs-ink-2); font-size:11px; box-shadow:inset 0 0 0 .5px var(--zs-line-2); }
 .zs-set-actions button:hover { color:var(--zs-ink); background:var(--zs-hover); }
+.zs-set-actions a.zs-set-export { display:inline-flex; align-items:center; height:27px; padding:0 10px; border-radius:8px;
+  background:var(--zs-sunken); color:var(--zs-ink-2); font-size:11px; text-decoration:none;
+  box-shadow:inset 0 0 0 .5px var(--zs-line-2); }
+.zs-set-actions a.zs-set-export:hover { color:var(--zs-ink); background:var(--zs-hover); }
 .zs-set-danger { color:var(--zs-err); background:transparent; box-shadow:inset 0 0 0 .5px color-mix(in srgb, var(--zs-err) 28%, transparent); }
 .zs-set-danger:hover { background:color-mix(in srgb, var(--zs-err) 8%, transparent); }
 .zs-set-about { display:flex; flex-direction:column; gap:4px; font-size:11px; line-height:1.6; color:var(--zs-ink-3); }
@@ -764,9 +791,21 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
 .zs-onb-actions { display:flex; align-items:center; gap:10px; margin-top:10px; flex-wrap:wrap; }
 .zs-onb-text { padding:4px 2px; border:0; background:transparent; color:var(--zs-ink-3); font-size:11.5px; cursor:pointer; }
 .zs-onb-text:hover { color:var(--zs-brand); }
-.zs-onb-form { flex:1 1 280px; min-width:0; display:flex; gap:8px; margin-top:2px; }
-.zs-onb-form .zs-field { height:34px; font-size:12.5px; }
-.zs-onb-form .zs-btn { flex:none; height:34px; padding:0 14px; font-size:12px; }
+.zs-secret-form { flex:1 1 280px; min-width:0; display:flex; gap:8px; align-items:center; margin-top:2px; }
+.zs-secret-form .zs-field { height:34px; font-size:12.5px; }
+.zs-secret-form .zs-btn { flex:none; height:34px; padding:0 14px; font-size:12px; }
+.zs-secret-form .zs-onb-text { white-space:nowrap; }
+.zs-set-secret { margin:3px 0 6px; }
+.zs-set-secret .zs-secret-form { margin:0; }
+.zs-set-secret .zs-secret-form .zs-field { height:30px; font-size:11.5px; padding:0 10px; border-radius:8px; }
+.zs-set-secret .zs-secret-form .zs-btn { height:30px; padding:0 12px; font-size:11px; border-radius:8px; }
+.zs-set-secret .zs-secret-form .zs-onb-text { font-size:11px; }
+.zs-set-error { margin:4px 0 2px; font-size:10.5px; color:var(--zs-err); }
+.zs-set-detail { margin-left:auto; color:var(--zs-ink-3); }
+.zs-set-detail.bad { color:var(--zs-err); }
+.zs-set-link { margin-left:8px; padding:0; border:0; background:none; color:var(--zs-ink); font-size:11px; font-weight:600; cursor:pointer; }
+.zs-set-link:hover { color:var(--zs-brand); }
+.zs-set-dot.bad { background:var(--zs-err); }
 .zs-onb-hint { display:inline-flex; align-items:center; gap:4px; color:var(--zs-ink-3); text-decoration:none;
   font-size:11px; border-bottom:.5px solid var(--zs-line-2); }
 .zs-onb-hint:hover { color:var(--zs-brand); border-bottom-color:var(--zs-brand-ring); }
@@ -791,8 +830,8 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
   .zs-onb { padding:48px 18px 56px; }
   .zs-onb h1 { font-size:26px; }
   .zs-onb-step { padding:16px; gap:12px; }
-  .zs-onb-form { flex-direction:column; }
-  .zs-onb-form .zs-btn { width:100%; }
+  .zs-secret-form { flex-direction:column; align-items:stretch; }
+  .zs-secret-form .zs-btn { width:100%; }
 }
 
 /* ---------- Skeleton ---------- */
@@ -1272,6 +1311,55 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
       return cols
     }
 
+    const SECRET_ERROR_TEXT = {
+      INVALID_SECRET: 'Secret 格式不正确',
+      CLI_MISSING: '请先安装知乎 CLI',
+      AUTH_INVALID: 'Secret 无效或已失效',
+      KEYCHAIN_UNAVAILABLE: '系统钥匙串不可用',
+      ENV_SHADOWS_KEYCHAIN: '环境变量覆盖了刚保存的 Secret',
+      CREDENTIAL_STORE_FAILED: '凭据存储失败',
+    }
+
+    function secretErrorText(body) {
+      const code = String(body?.code ?? '')
+      if (SECRET_ERROR_TEXT[code]) return SECRET_ERROR_TEXT[code]
+      const message = String(body?.message ?? '')
+      if (/Authorization failed|20001/i.test(message)) return SECRET_ERROR_TEXT.AUTH_INVALID
+      return message || '配置失败'
+    }
+
+    async function saveSecret(secret) {
+      const response = await fetch('/zsearch/api/setup/secret', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ secret }),
+      })
+      const body = await response.json().catch(() => ({}))
+      if (!body.ok) throw new Error(secretErrorText(body))
+      return body
+    }
+
+    // One editor for onboarding and settings, so the two flows cannot drift.
+    function SecretForm({ value, onChange, onSubmit, onCancel, busy = false }) {
+      return h('div', { className: 'zs-secret-form' },
+        h('input', {
+          className: 'zs-field', type: 'password', placeholder: '粘贴 Access Secret',
+          value, autoComplete: 'off', autoFocus: true,
+          onChange: (event) => onChange(event.target.value),
+          onKeyDown: (event) => {
+            if (event.key === 'Enter') { event.preventDefault?.(); onSubmit() }
+            else if (event.key === 'Escape' && onCancel) {
+              // Cancel the form, not the whole settings panel.
+              event.stopPropagation()
+              onCancel()
+            }
+          },
+        }),
+        h('button', { className: 'zs-btn', type: 'button', onClick: onSubmit, disabled: busy || !value.trim() },
+          busy ? '保存中…' : '保存'),
+        onCancel ? h('button', { className: 'zs-onb-text', type: 'button', onClick: onCancel }, '取消') : null)
+    }
+
     function Setup({ status, onDone, onRefresh }) {
       const cliReady = Boolean(status?.cli?.found)
       const authReady = Boolean(status?.auth?.configured)
@@ -1315,12 +1403,7 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
         setBusy(true)
         setMessage(null)
         try {
-          const response = await fetch('/zsearch/api/setup/secret', {
-            method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ secret: secret.trim() }),
-          })
-          const body = await response.json().catch(() => ({}))
-          if (!body.ok) throw new Error(body.message || '配置失败')
+          const body = await saveSecret(secret.trim())
           setSecret('')
           setEditingSecret(false)
           setMessage(`已保存 ${body.masked ?? ''}`)
@@ -1383,20 +1466,18 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
                 : '在知乎开放平台个人中心申请 Access Secret，然后粘贴到这里。',
               showSecretForm
                 ? h(React.Fragment, null,
-                  h('div', { className: 'zs-onb-form' },
-                    h('input', {
-                      className: 'zs-field', type: 'password', placeholder: '粘贴 Access Secret', value: secret,
-                      autoComplete: 'off', onChange: (e) => setSecret(e.target.value),
-                      onKeyDown: (e) => { if (e.key === 'Enter') submit() },
-                    }),
-                    h('button', { className: 'zs-btn', type: 'button', onClick: submit, disabled: busy || !secret.trim() },
-                      busy ? '保存中…' : '保存')),
+                  h(SecretForm, {
+                    value: secret,
+                    onChange: setSecret,
+                    onSubmit: submit,
+                    busy,
+                    onCancel: authReady
+                      ? () => { setEditingSecret(false); setSecret(''); setMessage(null) }
+                      : null,
+                  }),
                   h('div', { className: 'zs-onb-actions' },
                     h('a', { className: 'zs-onb-hint', href: 'https://developer.zhihu.com/profile', target: '_blank', rel: 'noreferrer' },
-                      '去开放平台申请', h(Icon, { name: 'out', size: 11 })),
-                    authReady
-                      ? h('button', { className: 'zs-onb-text', type: 'button', onClick: () => { setEditingSecret(false); setSecret(''); setMessage(null) } }, '取消')
-                      : null))
+                      '去开放平台申请', h(Icon, { name: 'out', size: 11 }))))
                 : null,
               authReady && !editingSecret
                 ? h('button', { className: 'zs-onb-text', type: 'button', onClick: () => setEditingSecret(true) }, '更新 Secret')
@@ -1590,10 +1671,12 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
       const [interrupted, setInterrupted] = useState(Boolean(restored && (restored.phase === 'running' || restored.interrupted === true)))
       const [flash, setFlash] = useState(null)
       const [copied, setCopied] = useState(false)
+      const [healthOpen, setHealthOpen] = useState(false)
       const [citationMap, setCitationMap] = useState(() => (restored?.citationMap && typeof restored.citationMap === 'object' ? restored.citationMap : {}))
       const [citationsFinal, setCitationsFinal] = useState(restored?.citationsFinal === true)
       const [answerStatus, setAnswerStatus] = useState(restored?.answerStatus ?? null)
       const latestRef = useRef(null)
+      const healthRef = useRef(null)
 
       useEffect(() => {
         const current = persist ? panelState : null
@@ -1620,6 +1703,7 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
         setAnswer('')
         setPlan(null)
         setError(null)
+        setHealthOpen(false)
         setRunning(true)
         setInterrupted(false)
         setFlash(null)
@@ -1729,6 +1813,20 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
         final: citationsFinal || !running,
       }), [citationsFinal, citationMap, derivedMap, running])
 
+      useEffect(() => {
+        if (!healthOpen) return undefined
+        const close = (event) => {
+          if (healthRef.current && !healthRef.current.contains(event.target)) setHealthOpen(false)
+        }
+        const onKey = (event) => { if (event.key === 'Escape') setHealthOpen(false) }
+        document.addEventListener('mousedown', close)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('mousedown', close)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [healthOpen])
+
       const rightRef = useRef(null)
       const [colCount, setColCount] = useState(2)
       useEffect(() => {
@@ -1761,6 +1859,14 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
       }, [cards])
       const submit = () => { if (value.trim()) onSearch(value.trim()) }
 
+      const planErrors = Array.isArray(plan?.errors) ? plan.errors : []
+      const retrievalFailed = plan?.allFailed === true
+      const sourceRow = (label, count, error) => h('div', { className: `zs-health-row${error ? ' bad' : ''}` },
+        h(Icon, { name: error ? 'alert' : 'check', size: 11, stroke: 2.4 }),
+        h('span', { className: 'zs-health-label' }, label),
+        h('span', { className: 'zs-health-value', title: error ? String(error.code ?? '') : undefined },
+          error ? (error.message || error.code || '检索失败') : `${count} 条`))
+
       const zCount = cards.filter((c) => c.source !== 'web').length
       const wCount = cards.length - zCount
       const extraCount = cards.filter((c) => c.backfill === true).length
@@ -1778,15 +1884,49 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
             h('button', { className: 'zs-submit', type: 'button', onClick: submit, 'aria-label': '搜索', disabled: !value.trim() },
               h(Icon, { name: 'arrowUp', size: 15, stroke: 2.3 })),
           ),
-          showStats
+          showStats || planErrors.length
             ? running && !plan
               ? h('div', { className: 'zs-stats live' }, h('span', { className: 'zs-spin' }), '正在检索知乎与全网')
               : plan
-                ? h('div', { className: 'zs-stats', title: `候选：知乎 ${plan.zhihu} · 全网 ${plan.web}` },
-                  h('span', { className: 'zs-stat' }, h('span', { className: 'zs-dot z' }), '知乎 ', h('b', null, plan.zhihu)),
-                  h('span', { className: 'zs-stat' }, h('span', { className: 'zs-dot w' }), '全网 ', h('b', null, plan.web)),
-                  h('span', { className: 'zs-stat accent' },
-                    extraCount ? `精选 ${curatedCount} · 补充 ${extraCount}` : `采纳 ${curatedCount}`))
+                ? h('div', { className: 'zs-stats', title: showStats ? `候选：知乎 ${plan.zhihu} · 全网 ${plan.web}` : undefined },
+                  showStats
+                    ? h('span', { className: 'zs-stat' }, h('span', { className: 'zs-dot z' }), '知乎 ', h('b', null, plan.zhihu))
+                    : null,
+                  showStats
+                    ? h('span', { className: 'zs-stat' }, h('span', { className: 'zs-dot w' }), '全网 ', h('b', null, plan.web))
+                    : null,
+                  showStats
+                    ? h('span', { className: 'zs-stat accent' },
+                      extraCount ? `精选 ${curatedCount} · 补充 ${extraCount}` : `采纳 ${curatedCount}`)
+                    : null,
+                  planErrors.length
+                    ? h('span', { className: 'zs-health-wrap', ref: healthRef },
+                      h('button', {
+                        className: `zs-health${retrievalFailed ? '' : ' warn'}`,
+                        type: 'button',
+                        'aria-label': retrievalFailed ? '检索失败，查看详情' : '部分来源失败，查看详情',
+                        'aria-expanded': healthOpen,
+                        onClick: (event) => { event.stopPropagation(); setHealthOpen((open) => !open) },
+                      }, h(Icon, { name: 'alert', size: 13, stroke: 2.2 })),
+                      healthOpen
+                        ? h('div', { className: 'zs-health-pop', role: 'dialog', 'aria-label': '检索状态' },
+                          h('b', { className: 'zs-health-title' }, '本次检索'),
+                          sourceRow('知乎', plan.zhihu, planErrors.find((item) => item.source === 'zhihu')),
+                          sourceRow('全网', plan.web, planErrors.find((item) => item.source === 'web')),
+                          h('div', { className: 'zs-health-actions' },
+                            plugin
+                              ? null
+                              : h('button', {
+                                type: 'button',
+                                onClick: () => { setHealthOpen(false); onSearch(query) },
+                              }, '重试检索'),
+                            h('a', {
+                              href: '/zsearch/api/logs/export',
+                              download: '',
+                              onClick: () => setHealthOpen(false),
+                            }, '导出日志')))
+                        : null)
+                    : null)
                 : null
             : null,
           running ? h('div', { className: 'zs-progress', 'aria-hidden': true }) : null,
@@ -1877,9 +2017,14 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
                 ? h('div', { className: 'zs-flow' },
                   columns.map((_, ci) => h('div', { className: 'zs-col', key: ci }, [0, 1, 2].map((i) => h(GhostCard, { key: i, i: i + ci * 0.5 })))))
                 : h('div', { className: 'zs-state' },
-                  h('span', { className: 'zs-state-ico' }, h(Icon, { name: 'quote', size: 20 })),
-                  h('b', null, plugin ? '社区里还没有找到直接评价' : '没有找到可用的证据'),
-                  plugin ? '可以先看上面的插件资料，或者换个问法。' : '换个说法，或者把问题问得更具体一些。'),
+                  h('span', { className: `zs-state-ico${retrievalFailed ? ' bad' : ''}` },
+                    h(Icon, { name: retrievalFailed ? 'alert' : 'quote', size: 20 })),
+                  h('b', null, retrievalFailed
+                    ? '检索没有完成'
+                    : plugin ? '社区里还没有找到直接评价' : '没有找到可用的证据'),
+                  retrievalFailed
+                    ? '点右上角查看原因，或重试检索。'
+                    : plugin ? '可以先看上面的插件资料，或者换个问法。' : '换个说法，或者把问题问得更具体一些。'),
           ),
         ),
       )
@@ -1890,6 +2035,11 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
       const [diagnostics, setDiagnostics] = useState(null)
       const [copied, setCopied] = useState(false)
       const [qrFailed, setQrFailed] = useState(false)
+      const [secretOpen, setSecretOpen] = useState(false)
+      const [secret, setSecret] = useState('')
+      const [secretBusy, setSecretBusy] = useState(false)
+      const [secretError, setSecretError] = useState(null)
+      const [secretSaved, setSecretSaved] = useState(false)
 
       useEffect(() => {
         let live = true
@@ -1931,6 +2081,29 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
         } catch { /* ignore */ }
       }
 
+      const submitSecret = async () => {
+        if (secretBusy || !secret.trim()) return
+        setSecretBusy(true)
+        setSecretError(null)
+        try {
+          await saveSecret(secret.trim())
+          setSecret('')
+          setSecretOpen(false)
+          setSecretSaved(true)
+          setTimeout(() => setSecretSaved(false), 1600)
+          onRefreshSetup?.()
+        } catch (error) {
+          setSecretError(String(error?.message ?? error))
+        } finally {
+          setSecretBusy(false)
+        }
+      }
+
+      const auth = setup?.auth
+      const authInvalid = Boolean(auth?.configured) && auth?.verified === 'invalid'
+      const authDetail = auth?.configured ? (authInvalid ? '已失效' : auth.masked ?? '已配置') : '未配置'
+      const authAction = secretSaved ? '已更新' : auth?.configured ? '更换' : '配置'
+
       return h('div', { className: 'zs-settings zs-scroll', role: 'dialog', 'aria-label': 'ZSearch 设置' },
         h('div', { className: 'zs-set-head' },
           h('b', null, '设置'),
@@ -1952,7 +2125,33 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
             toggle('showDebug', '显示 DEBUG 按钮', '宿主 DEBUG 开启时在右上角显示调试入口'),
             status('Skill', setup?.skill?.found, setup?.skill?.found ? setup.skill.version ?? '已安装' : '未检出'),
             status('CLI', setup?.cli?.found, setup?.cli?.found ? setup.cli.version ?? '已安装' : '未安装'),
-            status('Secret', setup?.auth?.configured, setup?.auth?.configured ? setup.auth.masked ?? '已配置' : '未配置'),
+            h('div', { className: 'zs-set-status' },
+              h('span', { className: `zs-set-dot${auth?.configured && !authInvalid ? ' ok' : ''}${authInvalid ? ' bad' : ''}` }),
+              h('b', null, 'Secret'),
+              h('span', { className: `zs-set-detail${authInvalid ? ' bad' : ''}` }, authDetail),
+              h('button', {
+                className: 'zs-set-link',
+                type: 'button',
+                onClick: () => {
+                  setSecretOpen((open) => !open)
+                  setSecret('')
+                  setSecretError(null)
+                },
+              }, authAction)),
+            secretOpen
+              ? h('div', { className: 'zs-set-secret' },
+                h(SecretForm, {
+                  value: secret,
+                  onChange: setSecret,
+                  onSubmit: submitSecret,
+                  busy: secretBusy,
+                  onCancel: () => { setSecretOpen(false); setSecret(''); setSecretError(null) },
+                }),
+                secretError ? h('div', { className: 'zs-set-error' }, secretError) : null)
+              : null,
+            auth?.quota
+              ? status('检索额度', auth.quota.remaining > 0, `${auth.quota.remaining} / ${auth.quota.total}`)
+              : null,
             last
               ? h('div', { className: 'zs-set-last' },
                 h('span', null, '最近一次'),
@@ -1962,7 +2161,13 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
             h('div', { className: 'zs-set-actions' },
               h('button', { type: 'button', onClick: onRefreshSetup }, '重新检测'),
               h('button', { type: 'button', onClick: onOpenSetup }, '打开引导'),
-              h('button', { type: 'button', onClick: copy }, copied ? '已复制' : '复制诊断'))),
+              h('button', { type: 'button', onClick: copy }, copied ? '已复制' : '复制诊断'),
+              h('a', {
+                className: 'zs-set-export',
+                href: '/zsearch/api/logs/export',
+                download: '',
+                title: '导出本机日志（TXT）：包含搜索词，不包含 Access Secret',
+              }, '导出日志'))),
           section('数据',
             row('本地状态', '清空本机保存的检索结果与面板位置', h('button', {
               className: 'zs-set-danger', type: 'button', onClick: onClearPanel,

@@ -11,6 +11,7 @@ ZSearch 是 DeepSeek Harness 里的智能搜索插件：在 DSH 中同时检索�
 - **划词检索**：选中对话文本后点击浮层直接检索。
 - **状态持久化**：切走或刷新后恢复上次结果。
 - **热门插件专题**：按 GitHub Star 排序的 DSH 社区插件列表；点开是插件卡 + AI 评价 + 社区评价，支持一键安装。
+- **日志与导出**：设置 → 诊断可导出本机日志 TXT（版本矩阵 + 最近一次检索 + 最近一次失败 + 时间线），用于报障与排查。
 
 ## 安装
 
@@ -41,6 +42,7 @@ dsh plugin --profile <profile> add dsh-zsearch
 - Access Secret 写入系统钥匙串；钥匙串不可用时回退宿主 `credentials`，不写入仓库或日志。
 - 头像只代理 `zhimg.com` 的 HTTPS 图片，限制 512KB。
 - 面板状态保存在 Web GUI 的 `localStorage`，不包含 Secret。
+- 运行日志只写本机：内存环 + `~/.dsh/zsearch/logs`（7 天、5MB/文件），字段名脱敏，不含 Secret。
 
 ## 兼容与限制
 

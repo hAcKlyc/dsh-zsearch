@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apply } from '../index.js'
+import { apply, probeAuth } from '../index.js'
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
@@ -42,6 +42,27 @@ const items = Array.from({ length: n }, (_, i) => {
   }
 })
 console.log(JSON.stringify({ Code: 0, Data: { Items: items } }))
+`
+
+const quotaCliSource = (code) => `#!/usr/bin/env node
+const args = process.argv.slice(2)
+if (args[0] === 'version') {
+  console.log(JSON.stringify({ version: '0.0.0-test', os: process.platform, arch: process.arch }))
+  process.exit(0)
+}
+console.log(JSON.stringify({ Code: ${code}, Message: 'quota', Data: [
+  { APIID: 'zhihu_search', TotalQuota: 5000, RemainingQuota: 4986 },
+  { APIID: 'global_search', TotalQuota: 5000, RemainingQuota: 4990 },
+] }))
+`
+
+const BROKEN_CLI = `#!/usr/bin/env node
+const args = process.argv.slice(2)
+if (args[0] === 'version') {
+  console.log(JSON.stringify({ version: '0.0.0-test', os: process.platform, arch: process.arch }))
+  process.exit(0)
+}
+console.log(JSON.stringify({ Code: 20001, Message: 'Authorization failed', Data: null }))
 `
 
 function textOf(message) {
@@ -301,6 +322,24 @@ function runPost(handler, url, payload, headers = {}) {
   })
 }
 
+function runText(handler, url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    let body = ''
+    const res = {
+      status: 0,
+      headers: null,
+      writeHead(status, headers) { this.status = status; this.headers = headers },
+      write(chunk) { body += String(chunk) },
+      end(chunk) {
+        if (chunk !== undefined) body += String(chunk)
+        resolve({ status: res.status, headers: res.headers, body })
+      },
+    }
+    const req = { url, method: 'GET', headers, socket: { remoteAddress: '127.0.0.1' }, on() {} }
+    handler(req, res).catch(reject)
+  })
+}
+
 function byName(events, name) {
   return events.filter((event) => event.name === name).map((event) => event.data)
 }
@@ -315,6 +354,21 @@ async function main() {
   writeFileSync(cli, FAKE_CLI)
   chmodSync(cli, 0o755)
 
+  const applyOptions = { cliPath: cli, cacheMinutes: 10, debug: false, logDir: join(dir, 'logs') }
+  const brokenCli = join(dir, 'zhihu-cli-broken.mjs')
+  writeFileSync(brokenCli, BROKEN_CLI)
+  chmodSync(brokenCli, 0o755)
+  const validQuotaCli = join(dir, 'zhihu-cli-quota-ok.mjs')
+  const invalidQuotaCli = join(dir, 'zhihu-cli-quota-bad.mjs')
+  writeFileSync(validQuotaCli, quotaCliSource(0))
+  writeFileSync(invalidQuotaCli, quotaCliSource(20001))
+  chmodSync(validQuotaCli, 0o755)
+  chmodSync(invalidQuotaCli, 0o755)
+  assert.equal((await probeAuth('')).verified, 'missing')
+  const healthyProbe = await probeAuth(validQuotaCli)
+  assert.equal(healthyProbe.verified, 'valid', 'a healthy Secret probes valid')
+  assert.deepEqual(healthyProbe.quota, { remaining: 4986, total: 5000 }, 'search quota is summarized')
+  assert.equal((await probeAuth(invalidQuotaCli)).verified, 'invalid', 'Code 20001 probes invalid')
   const calls = { expand: 0, curate: 0, answer: 0, backfill: 0 }
   const llm = makeLlm(calls)
   const installs = []
@@ -326,7 +380,7 @@ async function main() {
     },
   }
   const { ctx, state } = makeCtx(llm, manager)
-  apply(ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(ctx, applyOptions)
   assert.ok(state.registered, 'webServer.register was called')
   const handler = state.registered.handler
 
@@ -398,7 +452,7 @@ async function main() {
   // No missing citations: no backfill call, all citations resolve to curated cards.
   const noMissingCalls = { expand: 0, curate: 0, answer: 0, backfill: 0 }
   const noMissing = makeCtx(makeLlm(noMissingCalls, { answerFirstOnly: true }))
-  apply(noMissing.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(noMissing.ctx, applyOptions)
   const third = await runSse(noMissing.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('第二次测试')}`)
   assert.equal(noMissingCalls.backfill, 0)
   assert.equal(cards(third.events).length, 2)
@@ -407,7 +461,7 @@ async function main() {
   // Unknown citation id: ignored by the reconciler, no crash, no phantom card.
   const unknownCalls = { expand: 0, curate: 0, answer: 0, backfill: 0 }
   const unknown = makeCtx(makeLlm(unknownCalls, { answerExtra: true, answerFirstOnly: true }))
-  apply(unknown.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(unknown.ctx, applyOptions)
   const unknownRun = await runSse(unknown.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('未知引用测试')}`)
   assert.equal(unknownCalls.backfill, 0)
   assert.equal(cards(unknownRun.events).length, 2)
@@ -416,7 +470,7 @@ async function main() {
   // Empty backfill response: fall back to a local quote so the citation still resolves.
   const brokenCalls = { expand: 0, curate: 0, answer: 0, backfill: 0 }
   const broken = makeCtx(makeLlm(brokenCalls, { backfillFail: true }))
-  apply(broken.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(broken.ctx, applyOptions)
   const brokenRun = await runSse(broken.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('补卡兜底测试')}`)
   assert.equal(brokenCalls.backfill, 1)
   assert.equal(byName(brokenRun.events, 'citations')[0].backfilled, 1)
@@ -427,7 +481,7 @@ async function main() {
   // Empty answer from a transient error: retried once, then succeeds without a warning.
   const retryCalls = { expand: 0, curate: 0, answer: 0, backfill: 0 }
   const retried = makeCtx(makeLlm(retryCalls, { emptyOnce: true }))
-  apply(retried.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(retried.ctx, applyOptions)
   const retriedRun = await runSse(retried.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('空回答重试测试')}`)
   assert.equal(retryCalls.answer, 2, 'empty answer triggers one retry')
   assert.equal(byName(retriedRun.events, 'answer-status').length, 0, 'successful retry clears the warning')
@@ -445,7 +499,7 @@ async function main() {
   // Empty max-tokens answer: retried once with a larger output budget.
   const tokenCalls = { expand: 0, curate: 0, answer: 0, backfill: 0 }
   const tokenRetry = makeCtx(makeLlm(tokenCalls, { emptyOnce: true, emptyFinish: 'max-tokens' }))
-  apply(tokenRetry.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(tokenRetry.ctx, applyOptions)
   const tokenRun = await runSse(tokenRetry.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('长度上限重试测试')}`)
   assert.equal(tokenCalls.answer, 2, 'empty max-tokens answer is retried')
   assert.equal(byName(tokenRun.events, 'answer-status').length, 0)
@@ -460,7 +514,7 @@ async function main() {
     answerFinish: 'error',
     answerFinishMessage: 'upstream reset',
   }))
-  apply(finished.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(finished.ctx, applyOptions)
   const finishedRun = await runSse(finished.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('终止测试')}`)
   const notice = byName(finishedRun.events, 'answer-status')[0]
   assert.ok(notice, 'answer-status event')
@@ -477,7 +531,7 @@ async function main() {
   // Parallel proof: a slow curation must not delay the first answer token.
   const delayCalls = { expand: 0, curate: 0, answer: 0, backfill: 0 }
   const delayed = makeCtx(makeLlm(delayCalls, { curateDelayMs: 150 }))
-  apply(delayed.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(delayed.ctx, applyOptions)
   const parallel = await runSse(delayed.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('并行测试')}`)
   const parallelNames = parallel.events.map((event) => event.name)
   const answerAt = parallelNames.indexOf('answer')
@@ -493,7 +547,7 @@ async function main() {
     effect(fn) { fn() },
     webServer: { register(options) { noLlmHandler = options.handler; return () => {} } },
   }
-  apply(noLlmCtx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(noLlmCtx, applyOptions)
   const noLlm = await runSse(noLlmHandler, `/zsearch/api/stream?q=${encodeURIComponent('无模型测试')}`)
   assert.ok(cards(noLlm.events).length >= 8, 'heuristic cards without a model')
   assert.match(byName(noLlm.events, 'answer').map((event) => event.t).join(''), /没有拿到模型输出/)
@@ -502,7 +556,7 @@ async function main() {
   // Curation failure: heuristic fallback, answer still streams, no crash.
   const failCalls = { expand: 0, curate: 0, answer: 0, backfill: 0 }
   const failing = makeCtx(makeLlm(failCalls, { curateFail: true }))
-  apply(failing.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(failing.ctx, applyOptions)
   const fourth = await runSse(failing.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('第三次测试')}`)
   assert.ok(cards(fourth.events).length >= 8, 'heuristic cards survive curation failure')
   assert.ok(byName(fourth.events, 'done').length === 1)
@@ -531,7 +585,7 @@ async function main() {
 
   const pluginCalls = { expand: 0, curate: 0, answer: 0, backfill: 0 }
   const pluginCtx = makeCtx(makeLlm(pluginCalls), manager)
-  apply(pluginCtx.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(pluginCtx.ctx, applyOptions)
   const pluginRun = await runSse(pluginCtx.state.registered.handler, `/zsearch/api/stream?mode=plugin&pluginId=${encodeURIComponent(targetPlugin.id)}`)
   assert.equal(pluginRun.status, 200)
   const pluginQuery = byName(pluginRun.events, 'query')[0].query
@@ -550,7 +604,7 @@ async function main() {
   const offSupported = makeCtx(makeLlm(offSupportedCalls, {
     modelInfo: { reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'low', name: 'Low' }] } },
   }))
-  apply(offSupported.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(offSupported.ctx, applyOptions)
   const offSupportedRun = await runSse(offSupported.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('支持关闭推理测试')}`)
   assert.equal(byName(offSupportedRun.events, 'done')[0].answer.finish, 'stop')
   assert.ok(offSupportedCalls.efforts.length >= 3 && offSupportedCalls.efforts.every((effort) => effort === 'off'))
@@ -564,7 +618,7 @@ async function main() {
     modelInfo: { reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }] } },
     rejectEfforts: ['off'],
   }))
-  apply(noOff.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(noOff.ctx, applyOptions)
   const noOffRun = await runSse(noOff.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('不支持off回退low测试')}`)
   assert.equal(byName(noOffRun.events, 'answer-status').length, 0)
   assert.equal(byName(noOffRun.events, 'done')[0].answer.finish, 'stop')
@@ -576,7 +630,7 @@ async function main() {
     modelInfo: {},
     rejectAnyEffort: true,
   }))
-  apply(nonReasoning.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(nonReasoning.ctx, applyOptions)
   const nonReasoningRun = await runSse(nonReasoning.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('非推理模型省略effort测试')}`)
   assert.equal(byName(nonReasoningRun.events, 'answer-status').length, 0)
   assert.equal(byName(nonReasoningRun.events, 'done')[0].answer.finish, 'stop')
@@ -588,16 +642,49 @@ async function main() {
     modelInfo: new Error('metadata lookup failed'),
     rejectAnyEffort: true,
   }))
-  apply(infoError.ctx, { cliPath: cli, cacheMinutes: 10, debug: false })
+  apply(infoError.ctx, applyOptions)
   const infoErrorRun = await runSse(infoError.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('元数据失败回退省略测试')}`)
   assert.equal(byName(infoErrorRun.events, 'answer-status').length, 0)
   assert.equal(byName(infoErrorRun.events, 'done')[0].answer.finish, 'stop')
   assert.ok(infoErrorCalls.efforts.length >= 3 && infoErrorCalls.efforts.every((effort) => effort === undefined))
   assert.equal(infoErrorCalls.modelInfo, infoErrorCalls.efforts.length, 'failed metadata lookup is never cached')
 
+
+  const logsExport = await runText(handler, '/zsearch/api/logs/export')
+  assert.equal(logsExport.status, 200, 'log export route')
+  assert.match(logsExport.headers?.['content-type'] ?? '', /^text\/plain; charset=utf-8$/)
+  assert.match(logsExport.headers?.['content-disposition'] ?? '', /^attachment; filename="zsearch-log-\d{8}-\d{4}\.txt"$/)
+  assert.match(logsExport.body, /^=== ZSearch 日志 ===/)
+  assert.match(logsExport.body, /retrieve\.sources/)
+  assert.match(logsExport.body, /retrieve\.done/)
+  assert.ok(!logsExport.body.includes('ZHIHU_ACCESS_SECRET='), 'export never contains secret material')
+  const crossSite = await runText(handler, '/zsearch/api/logs/export', { 'sec-fetch-site': 'cross-site' })
+  assert.equal(crossSite.status, 403, 'cross-site export is rejected')
+  assert.match(crossSite.body, /origin_not_allowed/)
+
   const health = await runJson(offSupported.state.registered.handler, '/zsearch/api/health')
   assert.equal(health.ok, true)
   assert.equal(health.version, pkg.version, 'health reports the installed package version')
+
+
+  // A rejected credential used to leave no trace at all; the export must name it.
+  const authFailCalls = { expand: 0, curate: 0, answer: 0, backfill: 0 }
+  const authFailCtx = makeCtx(makeLlm(authFailCalls), manager)
+  apply(authFailCtx.ctx, { ...applyOptions, cliPath: brokenCli, logDir: join(dir, 'logs-broken') })
+  const authFailRun = await runSse(authFailCtx.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('鉴权失败测试')}`)
+  assert.equal(authFailRun.status, 200)
+  const authFailPlan = byName(authFailRun.events, 'plan')[0]
+  assert.equal(authFailPlan.candidates, 0, 'broken credential yields no candidates')
+  assert.equal(authFailPlan.errors?.[0]?.code, 'Code 20001', 'plan carries the source error')
+  assert.equal(authFailPlan.allFailed, true, 'every call failed is reported explicitly')
+  assert.match(byName(authFailRun.events, 'answer')[0].t, /这次检索没有完成：Access Secret 已失效/)
+  const authFailAgain = await runSse(authFailCtx.state.registered.handler, `/zsearch/api/stream?q=${encodeURIComponent('鉴权失败测试')}`)
+  assert.equal(byName(authFailAgain.events, 'plan')[0].cached, false, 'failed retrievals are not cached')
+  const brokenExport = await runText(authFailCtx.state.registered.handler, '/zsearch/api/logs/export')
+  assert.match(brokenExport.body, /Code 20001/)
+  assert.match(brokenExport.body, /ERROR retrieve\.error/)
+  assert.match(brokenExport.body, /--- 最近一次失败 ---/)
+  assert.match(brokenExport.body, /鉴权失败测试/)
 
   console.log('server integration ok')
   console.log(`  calls: expand=${calls.expand} curate=${calls.curate} answer=${calls.answer} backfill=${calls.backfill}`)

@@ -10,8 +10,8 @@
 [![GitHub stars](https://img.shields.io/github/stars/hAcKlyc/dsh-zsearch?style=flat&label=GitHub)](https://github.com/hAcKlyc/dsh-zsearch)
 [![dsh-plugin](https://img.shields.io/badge/topic-dsh--plugin-0e7490)](https://github.com/topics/dsh-plugin)
 
-版本 **0.3.5** · Apache-2.0 · 适用于 DSH `>=0.2.2-rc.1 <0.3.0`
-npm 已发布：[dsh-zsearch](https://www.npmjs.com/package/dsh-zsearch)；也提供 [GitHub Release](https://github.com/hAcKlyc/dsh-zsearch/releases/tag/v0.3.4) 和源码安装。
+版本 **0.4.0** · Apache-2.0 · 适用于 DSH `>=0.2.2-rc.1 <0.3.0`
+npm 已发布：[dsh-zsearch](https://www.npmjs.com/package/dsh-zsearch)；也提供 [GitHub Release](https://github.com/hAcKlyc/dsh-zsearch/releases/tag/v0.4.0) 和源码安装。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/hAcKlyc/dsh-zsearch/main/docs/wechat-group.jpg" width="260" alt="dsh-zsearch 用户交流群二维码">
@@ -63,6 +63,7 @@ npm 已发布：[dsh-zsearch](https://www.npmjs.com/package/dsh-zsearch)；也�
 | **其他参考内容** | 回答引用了、但没被分组的候选，会自动补到右栏底部，避免角标悬空 |
 | **划词检索** | 在对话里选中一段文字，点浮层直接带词搜索 |
 | **状态恢复** | 切走或刷新后，检索词、回答和卡片还在 |
+| **失败可见** | 检索没完成时顶栏出现感叹号：点开看到哪个来源、什么错误，可重试或导出日志；不会伪装成「没有搜到」 |
 
 ![ZSearch 结果页](https://raw.githubusercontent.com/hAcKlyc/dsh-zsearch/main/docs/zsearch-detail.jpg)
 
@@ -107,8 +108,8 @@ dsh plugin --profile <profile> remove dsh-zsearch
 
 ### 从 GitHub Release 安装
 
-1. 下载 [dsh-zsearch-0.3.4.tgz](https://github.com/hAcKlyc/dsh-zsearch/releases/download/v0.3.4/dsh-zsearch-0.3.4.tgz)。
-2. 桌面端：**Plugins → Add plugin**，选择该 tarball；CLI：`dsh plugin --profile <profile> add ./dsh-zsearch-0.3.4.tgz`。
+1. 下载 [dsh-zsearch-0.4.0.tgz](https://github.com/hAcKlyc/dsh-zsearch/releases/download/v0.4.0/dsh-zsearch-0.4.0.tgz)。
+2. 桌面端：**Plugins → Add plugin**，选择该 tarball；CLI：`dsh plugin --profile <profile> add ./dsh-zsearch-0.4.0.tgz`。
 3. 安装后重启 DSH。
 
 ### 从源码安装
@@ -147,6 +148,8 @@ Secret 不会写入仓库、日志或对话记录；钥匙串不可用时回退�
 - Host 对安装、配置、检索等敏感路由做浏览器同源校验；跨站请求会被拒绝。
 - 头像只代理 `zhimg.com` 的 HTTPS 图片，限制 512KB。
 - 面板状态存在当前 Web GUI origin 的 `localStorage`（键 `dsh-zsearch:panel.v1`，schema v2），不包含 Access Secret。
+- 运行日志只写本机：内存环保留最近 2000 条，磁盘按天写 `~/.dsh/zsearch/logs`（保留 7 天、单文件 5MB）；
+  字段名含 `secret`/`token`/`authorization` 等直接丢弃，Access Secret 永不写入。设置 → 诊断可导出 TXT。
 
 ## 兼容性与已知限制
 
@@ -154,7 +157,7 @@ Secret 不会写入仓库、日志或对话记录；钥匙串不可用时回退�
 - 回答基于候选原文生成，右栏展示的是筛选摘句，不保证语义上逐字同源；「其他参考内容」只缓解这一点。
 - 回答输入约 1.3 万字符，成本和延迟高于轻量检索。
 - 缓存命中时「重新检索」仍可能拿到旧缓存（Client 不发送 `refresh=1`）。
-- 同 query 并发不合并；没有分阶段的 token 统计，只有总数与诊断环。
+- 同 query 并发不合并；有分阶段耗时与 token 总数，可在设置 → 诊断导出日志。
 - 回答被 provider 中断或超时时会显示「回答生成中断」，保留已生成部分，不自动续写。
 - 检索结果取决于 `zhihu-cli` 当时能返回的内容，不保证实时覆盖每一条新讨论。
 - 插件专题目录是 2026-11-04 的快照，Star/下载量不是实时排名；插件评价每次打开都重新生成，不跨刷新保存。
@@ -194,7 +197,8 @@ Secret 不会写入仓库、日志或对话记录；钥匙串不可用时回退�
 | `GET /zsearch/api/setup/status` | CLI / Secret / Skill 状态 |
 | `GET /zsearch/api/setup/install` | 安装知乎 CLI 和 Skill |
 | `POST /zsearch/api/setup/secret` | 写入 Access Secret |
-| `GET /zsearch/api/diagnostics` | 最近 20 次检索的 finish / usage / 耗时 |
+| `GET /zsearch/api/diagnostics` | 最近 20 次检索的 finish / usage / 耗时 / 来源错误 |
+| `GET /zsearch/api/logs/export` | 导出日志 TXT（版本矩阵 + 最近失败 + 时间线） |
 | `GET /zsearch/api/health` | 健康检查 |
 
 ## 开发

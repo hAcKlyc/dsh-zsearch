@@ -125,9 +125,9 @@ sandbox.globalThis = sandbox
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   .replace(
     "    return {\n      inject: ['slots'],",
-    "    return {\n      __test: { renderInline, renderAnswer, elementChildren, renumberCitations, Results, Home, App, SettingsPanel, Setup, PluginsPage, PluginCard },\n      inject: ['slots'],",
+    "    return {\n      __test: { renderInline, renderAnswer, elementChildren, renumberCitations, Results, Home, App, SettingsPanel, Setup, SecretForm, PluginsPage, PluginCard },\n      inject: ['slots'],",
   )
-assert.match(source, /__test: \{ renderInline, renderAnswer, elementChildren, renumberCitations, Results, Home, App, SettingsPanel, Setup, PluginsPage, PluginCard \}/, 'test export injected')
+assert.match(source, /__test: \{ renderInline, renderAnswer, elementChildren, renumberCitations, Results, Home, App, SettingsPanel, Setup, SecretForm, PluginsPage, PluginCard \}/, 'test export injected')
 
 vm.createContext(sandbox)
 vm.runInNewContext(source, sandbox, { filename: 'client.js' })
@@ -347,7 +347,7 @@ collectLinks(unsafe)
 assert.ok(!unsafeLinks.some((href) => /^javascript:/i.test(String(href))), 'unsafe link protocols are rejected')
 
 // Settings entry opens the panel without disturbing the main view.
-const { App, SettingsPanel, Setup } = api.__test
+const { App, SettingsPanel, Setup, SecretForm } = api.__test
 slots.length = 0
 component = App
 props = {}
@@ -369,6 +369,50 @@ assert.ok(gear, 'settings button renders')
 gear.props.onClick()
 schedule()
 assert.ok(findNode(lastTree, (node) => node.type === SettingsPanel), 'settings panel opens')
+// A failed retrieval gets an indicator and an honest empty state.
+slots.length = 0
+component = api.__test.Results
+props = { query: '失败问题', runId: 7, onSearch() {}, onHome() {}, setup: {}, ready: true, showStats: true, persist: false }
+schedule()
+const failureStream = FakeEventSource.instances.at(-1)
+failureStream.emit('plan', {
+  variants: [], zhihu: 0, web: 0, candidates: 0, source: 'pending', topic: '', cached: false, allFailed: true,
+  errors: [
+    { source: 'zhihu', code: 'NETWORK_ERROR', message: '网络请求失败' },
+    { source: 'web', code: 'NETWORK_ERROR', message: '网络请求失败' },
+  ],
+})
+failureStream.emit('answer', { t: '这次检索没有完成：连不上知乎开放平台。' })
+failureStream.emit('done', { cards: 0, cited: 0, backfilled: 0, answer: { finish: 'stop' }, attempts: 0 })
+schedule()
+assert.ok(scan().some((cls) => cls.startsWith('.zs-health')), 'failed retrieval shows an indicator')
+assert.ok(scan().some((text) => text.includes('检索没有完成')), 'empty state explains the failure')
+const healthButton = findNode(lastTree, (node) => node.type === 'button' && String(node.props?.className ?? '').startsWith('zs-health'))
+assert.ok(healthButton, 'health indicator is a button')
+healthButton.props.onClick({ stopPropagation() {} })
+schedule()
+assert.ok(scan().includes('.zs-health-pop'), 'health popover opens')
+assert.ok(scan().some((text) => text.includes('网络请求失败')), 'popover shows the source error')
+assert.ok(scan().some((text) => text.includes('重试检索')), 'popover offers retry')
+assert.ok(scan().some((text) => text.includes('导出日志')), 'popover offers log export')
+props = { ...props, showStats: false }
+schedule()
+assert.ok(scan().some((cls) => cls.startsWith('.zs-health')), 'indicator survives hidden stats')
+
+slots.length = 0
+component = api.__test.Results
+props = { query: '部分失败', runId: 8, onSearch() {}, onHome() {}, setup: {}, ready: true, showStats: true, persist: false }
+schedule()
+const partialStream = FakeEventSource.instances.at(-1)
+partialStream.emit('plan', {
+  variants: [], zhihu: 8, web: 0, candidates: 8, source: 'pending', topic: '', cached: false, allFailed: false,
+  errors: [{ source: 'web', code: 'NETWORK_ERROR', message: '网络请求失败' }],
+})
+partialStream.emit('answer', { t: '答案' })
+partialStream.emit('done', { cards: 0, cited: 0, backfilled: 0, answer: { finish: 'stop' }, attempts: 1 })
+schedule()
+assert.ok(scan().includes('.zs-health warn'), 'partial failure uses the warning tone')
+
 slots.length = 0
 component = SettingsPanel
 props = {
@@ -392,6 +436,25 @@ props = { ...props, setup: { version: '9.9.9' } }
 schedule()
 assert.ok(scan().some((text) => text.includes('dsh-zsearch 9.9.9')), 'about block shows the host-reported version')
 
+props = { ...props, setup: { version: '9.9.9', auth: { configured: true, masked: '1234...cdef', verified: 'invalid', quota: { remaining: 4986, total: 5000 } } } }
+schedule()
+assert.ok(scan().some((text) => text.includes('已失效')), 'invalid secret state renders')
+assert.ok(scan().some((text) => text.includes('检索额度')), 'search quota row renders')
+assert.ok(scan().some((text) => text.includes('4986 / 5000')), 'search quota shows the remainder')
+const replaceSecret = findNode(lastTree, (node) => node.type === 'button' && node.children?.[0] === '更换')
+assert.ok(replaceSecret, 'replace-secret control renders')
+replaceSecret.props.onClick()
+schedule()
+assert.ok(scan().includes('.zs-set-secret'), 'secret editor opens inline')
+
+slots.length = 0
+component = SecretForm
+props = { value: '', onChange() {}, onSubmit() {}, onCancel() {}, busy: false }
+schedule()
+assert.ok(findNode(lastTree, (node) => node.type === 'input' && node.props?.type === 'password'), 'secret form renders a password field')
+assert.ok(findNode(lastTree, (node) => node.type === 'button' && node.children?.[0] === '保存'), 'secret form can save')
+assert.ok(findNode(lastTree, (node) => node.type === 'button' && node.children?.[0] === '取消'), 'secret form can cancel')
+
 slots.length = 0
 component = Setup
 props = { status: { cli: { found: true, version: '0.6.3' }, auth: { configured: true, masked: '1234...cdef' } }, onDone() {}, onRefresh() {} }
@@ -402,7 +465,7 @@ assert.ok(scan().some((text) => text.includes('开始搜索')), 'start action re
 slots.length = 0
 props = { status: { cli: { found: true, version: '0.6.3' }, auth: { configured: false } }, onDone() {}, onRefresh() {} }
 schedule()
-assert.ok(scan().includes('.zs-onb-form'), 'secret form renders when missing')
+assert.ok(findNode(lastTree, (node) => node.type === SecretForm), 'secret form renders when missing')
 assert.ok(scan().some((text) => text.includes('把知乎检索接上')), 'incomplete onboarding title renders')
 
 console.log('client render ok')

@@ -3,6 +3,42 @@
 `dsh-zsearch` 的版本变更。版本号只描述插件包本身；`docs/versions.md` 记录它与 DSH、知乎
 Skill、CLI 的当前组合状态。
 
+## 0.4.0 — 2026-12-02
+
+### Added
+
+- 插件日志系统：内存环（2000 条 / 2MB）+ 按天 JSONL（`$DSH_HOME/zsearch/logs`，保留 7 天，
+  单文件 5MB，`0600`）。级别 `error/warn/info/debug`，默认 `info`；`debug: true` 或
+  `logLevel: debug` 打开。所有事件同时镜像到 Cordis `ctx.logger('dsh-zsearch')`。
+- 设置 → 诊断新增「导出日志」：`GET /zsearch/api/logs/export` 以 `attachment` 下载 TXT，
+  内容含版本矩阵（插件/DSH/CLI/Skill/平台/时区）、最近一次检索、最近一次失败与时间线；
+  磁盘与内存环按 `sn+ts+event` 去重，上限 5MB / 20000 条。
+- 日志字段名命中 `secret|token|authorization|password|credential|cookie|api[-_]key` 直接丢弃，
+  Access Secret 永不写入。
+- 设置 → 诊断的 Secret 行支持「更换」：就地展开密码框（与引导页共用 `SecretForm`），
+  保存走在线验证；失败保留输入并显示错误码文案，成功后刷新掩码。
+- Secret 有效性探测：`probeAuth` 用 `zhihu-cli quota`（不消耗业务额度）判断 `valid/invalid`，
+  结果缓存 3 分钟；设置页显示「已失效」红点与「更换」入口。
+- 顶栏检索状态图标：部分来源失败为琥珀色、0 候选为红色；点开逐来源列出条数或错误消息，
+  提供「重试检索」「导出日志」；关闭顶栏统计时仍保留失败图标。
+- 右栏在全部检索失败时显示「检索没有完成」，不再复用「没有找到可用的证据」。
+- 设置 → 诊断新增「检索额度」行（`remaining / total`），与 Secret 探测共用一次 `quota` 调用。
+
+### Changed
+
+- 检索失败不再被静默吞掉：`searchOnce` 返回 `{ items, error }`，`Code 20001/30001/30002`、
+  `NETWORK_ERROR`、非 JSON 输出都会记录为 `retrieve.error`（按来源+错误码聚合）；
+  每次 CLI 调用都失败时按 `error` 级别记录，部分失败为 `warn`。
+- `console.log/warn` 改为日志事件（`retrieve.*`、`answer.*`、`llm.*`），不再依赖进程 stdout。
+- 每次检索结束记录 `retrieve.done`（cached、候选、卡、引用、token、分阶段耗时）。
+- `/zsearch/api/diagnostics` 的每条记录新增 `errors`（来源 + 错误码 + 消息）。
+- `plan` 事件新增 `errors`；全部检索失败且 0 候选时不再调用模型，直接下发固定说明，并跳过 10 分钟缓存，
+  「重试检索」会真正重跑 CLI。
+
+### Fixed
+
+- `debug: false` 时检索失败没有任何可追溯记录；报障只能靠截图推断。
+
 ## 0.3.5 — 2026-12-01
 
 ### Changed
