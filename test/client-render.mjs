@@ -468,4 +468,29 @@ schedule()
 assert.ok(findNode(lastTree, (node) => node.type === SecretForm), 'secret form renders when missing')
 assert.ok(scan().some((text) => text.includes('把知乎检索接上')), 'incomplete onboarding title renders')
 
+for (const cliVersion of ['0.6.3', '0.8.0-beta.1', '0.8.0']) {
+  slots.length = 0
+  component = SecretForm
+  let loggedIn = null
+  props = { value: '', onChange() {}, onSubmit() {}, cliVersion, reauthorize: cliVersion === '0.8.0', onLoggedIn: (body) => { loggedIn = body } }
+  schedule()
+  const control = (label) => findNode(lastTree, (node) => node.children?.includes(label))
+  if (cliVersion === '0.6.3') {
+    assert.equal(control('去开放平台申请').props.href, 'https://developer.zhihu.com/profile')
+    assert.equal(control('一键鉴权登录'), null)
+    continue
+  }
+  control('一键鉴权登录').props.onClick()
+  const login = FakeEventSource.instances.at(-1)
+  assert.equal(login.url, '/zsearch/api/setup/login' + (props.reauthorize ? '?reauthorize=1' : ''))
+  login.emit('prompt', { url: 'https://www.zhihu.com/oauth/authorize', code: '' })
+  assert.equal(control('等待授权').props.href, 'https://www.zhihu.com/oauth/authorize')
+  control('取消授权').props.onClick()
+  assert.equal(login.closed, true)
+  control('一键鉴权登录').props.onClick()
+  const retry = FakeEventSource.instances.at(-1)
+  retry.emit('done', { ok: true, masked: '***test' })
+  assert.equal(loggedIn.masked, '***test')
+  assert.equal(retry.closed, true)
+}
 console.log('client render ok')
