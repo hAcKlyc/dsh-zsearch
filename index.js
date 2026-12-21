@@ -1349,6 +1349,7 @@ export function apply(ctx, config = {}) {
       }
       const url = new URL(req.url ?? '/', 'http://localhost')
       const sensitive = url.pathname === '/zsearch/api/setup/install'
+        || url.pathname === '/zsearch/api/setup/login'
         || url.pathname === '/zsearch/api/setup/secret'
         || url.pathname === '/zsearch/api/setup/status'
         || url.pathname === '/zsearch/api/diagnostics'
@@ -1751,6 +1752,63 @@ export function apply(ctx, config = {}) {
           emit('failure', { message: String(error?.message ?? error) })
         }
         res.end()
+        return
+      }
+      if (url.pathname === '/zsearch/api/setup/login') {
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-cache, no-transform',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        })
+        let closed = false
+        let child = null
+        const emit = (event, data) => { if (!closed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`) }
+        req.on('close', () => { closed = true; try { child?.kill() } catch { /* ignore */ } })
+        const keepAlive = setInterval(() => { if (!closed) res.write(': ping\n\n') }, 15_000)
+        try {
+          const cli = await detectCli(currentCliPath())
+          if (closed) return
+          if (!cli.found) {
+            emit('failure', { code: 'CLI_MISSING', message: '请先安装知乎 CLI' })
+            return
+          }
+          const args = url.searchParams.get('reauthorize') === '1' ? ['login', '--reauthorize'] : ['login']
+          let stdout = ''
+          let stderr = ''
+          let sentUrl = ''
+          const exitCode = await new Promise((resolve) => {
+            child = spawn(cli.path, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+            child.stdout.on('data', (chunk) => { stdout += chunk })
+            child.stderr.on('data', (chunk) => {
+              stderr += chunk
+              const authUrl = (stderr.match(/https:\/\/[^\s"'<>]+/)?.[0] ?? '').replace(/[.,;)\]]+$/, '')
+              if (authUrl && authUrl !== sentUrl && isZhihuHost(hostOf(authUrl))) {
+                sentUrl = authUrl
+                const code = stderr.match(/(?:code|验证码)[^\w-]*([A-Z0-9]{4,12}(?:-[A-Z0-9]{4,12})?)/i)?.[1] ?? ''
+                emit('prompt', { url: authUrl, code })
+              }
+            })
+            child.on('error', () => resolve(-1))
+            child.on('close', (code) => resolve(code ?? -1))
+          })
+          const parsed = parseJsonLoose(stdout)
+          if (exitCode === 0 && parsed?.ok && parsed.status === 'READY' && parsed.credential?.verification === 'valid') {
+            cliCache = { at: Date.now(), path: cli.path }
+            authProbeCache = { at: 0, path: '', value: null }
+            secretMode = parsed.credential.source === 'environment' ? 'env' : 'keychain'
+            if (secretMode === 'keychain') delete process.env[SECRET_REF]
+            emit('done', { ok: true, source: parsed.credential.source ?? 'keychain', masked: parsed.credential.masked ?? null })
+          } else {
+            emit('failure', {
+              code: parsed?.error?.code ?? 'LOGIN_FAILED',
+              message: parsed?.error?.message ?? (stderr.trim() || '网页授权失败'),
+            })
+          }
+        } finally {
+          clearInterval(keepAlive)
+          if (!closed) res.end()
+        }
         return
       }
       if (url.pathname === '/zsearch/api/setup/secret' && req.method === 'POST') {

@@ -791,13 +791,13 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
 .zs-onb-actions { display:flex; align-items:center; gap:10px; margin-top:10px; flex-wrap:wrap; }
 .zs-onb-text { padding:4px 2px; border:0; background:transparent; color:var(--zs-ink-3); font-size:11.5px; cursor:pointer; }
 .zs-onb-text:hover { color:var(--zs-brand); }
-.zs-secret-form { flex:1 1 280px; min-width:0; display:flex; gap:8px; align-items:center; margin-top:2px; }
-.zs-secret-form .zs-field { height:34px; font-size:12.5px; }
+.zs-secret-form { flex:1 1 280px; min-width:0; display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:2px; }
+.zs-secret-form .zs-field { min-width:120px; height:34px; font-size:12.5px; }
 .zs-secret-form .zs-btn { flex:none; height:34px; padding:0 14px; font-size:12px; }
 .zs-secret-form .zs-onb-text { white-space:nowrap; }
 .zs-set-secret { margin:3px 0 6px; }
 .zs-set-secret .zs-secret-form { margin:0; }
-.zs-set-secret .zs-secret-form .zs-field { height:30px; font-size:11.5px; padding:0 10px; border-radius:8px; }
+.zs-set-secret .zs-secret-form .zs-field { min-width:120px; height:30px; font-size:11.5px; padding:0 10px; border-radius:8px; }
 .zs-set-secret .zs-secret-form .zs-btn { height:30px; padding:0 12px; font-size:11px; border-radius:8px; }
 .zs-set-secret .zs-secret-form .zs-onb-text { font-size:11px; }
 .zs-set-error { margin:4px 0 2px; font-size:10.5px; color:var(--zs-err); }
@@ -806,8 +806,8 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
 .zs-set-link { margin-left:8px; padding:0; border:0; background:none; color:var(--zs-ink); font-size:11px; font-weight:600; cursor:pointer; }
 .zs-set-link:hover { color:var(--zs-brand); }
 .zs-set-dot.bad { background:var(--zs-err); }
-.zs-onb-hint { display:inline-flex; align-items:center; gap:4px; color:var(--zs-ink-3); text-decoration:none;
-  font-size:11px; border-bottom:.5px solid var(--zs-line-2); }
+.zs-onb-hint { display:inline-flex; align-items:center; gap:4px; padding:0; border:0; background:none; color:var(--zs-ink-3);
+  text-decoration:none; font-size:11px; border-bottom:.5px solid var(--zs-line-2); cursor:pointer; white-space:nowrap; }
 .zs-onb-hint:hover { color:var(--zs-brand); border-bottom-color:var(--zs-brand-ring); }
 .zs-onb-logs { margin-top:10px; }
 .zs-onb-msg { margin-top:14px; padding:10px 14px; border-radius:12px; font-size:12px; line-height:1.6;
@@ -1339,8 +1339,38 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
       return body
     }
 
+    function canWebLogin(version) {
+      const match = String(version ?? '').trim().match(/^v?(\d+)\.(\d+)/i)
+      return Boolean(match && (Number(match[1]) > 0 || Number(match[2]) >= 8))
+    }
     // One editor for onboarding and settings, so the two flows cannot drift.
-    function SecretForm({ value, onChange, onSubmit, onCancel, busy = false }) {
+    function SecretForm({ value, onChange, onSubmit, onCancel, busy = false, cliVersion, reauthorize = false, onLoggedIn, onError }) {
+      const webCapable = canWebLogin(cliVersion)
+      const [loggingIn, setLoggingIn] = useState(false)
+      const [prompt, setPrompt] = useState(null)
+      const sourceRef = useRef(null)
+      const stop = () => { sourceRef.current?.close(); sourceRef.current = null; setLoggingIn(false); setPrompt(null) }
+      useEffect(() => () => stop(), [])
+      const startLogin = () => {
+        if (loggingIn || busy) return
+        stop()
+        onError?.(null)
+        setLoggingIn(true)
+        const source = new EventSource(`/zsearch/api/setup/login${reauthorize ? '?reauthorize=1' : ''}`)
+        sourceRef.current = source
+        source.addEventListener('prompt', (event) => {
+          const data = JSON.parse(event.data)
+          setPrompt(data)
+          try { window.open?.(data.url, '_blank', 'noopener,noreferrer') } catch { /* ignore */ }
+        })
+        source.addEventListener('done', (event) => { stop(); onLoggedIn?.(JSON.parse(event.data)) })
+        source.addEventListener('failure', (event) => { stop(); onError?.(secretErrorText(JSON.parse(event.data))) })
+        source.onerror = () => {
+          if (!sourceRef.current) return
+          stop()
+          onError?.('授权连接中断，请重试或直接粘贴 Secret')
+        }
+      }
       return h('div', { className: 'zs-secret-form' },
         h('input', {
           className: 'zs-field', type: 'password', placeholder: '粘贴 Access Secret',
@@ -1348,18 +1378,33 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
           onChange: (event) => onChange(event.target.value),
           onKeyDown: (event) => {
             if (event.key === 'Enter') { event.preventDefault?.(); onSubmit() }
-            else if (event.key === 'Escape' && onCancel) {
+            else if (event.key === 'Escape' && (loggingIn || onCancel)) {
               // Cancel the form, not the whole settings panel.
               event.stopPropagation()
-              onCancel()
+              if (loggingIn) stop()
+              else onCancel?.()
             }
           },
         }),
-        h('button', { className: 'zs-btn', type: 'button', onClick: onSubmit, disabled: busy || !value.trim() },
+        h('button', { className: 'zs-btn', type: 'button', onClick: onSubmit, disabled: busy || loggingIn || !value.trim() },
           busy ? '保存中…' : '保存'),
-        onCancel ? h('button', { className: 'zs-onb-text', type: 'button', onClick: onCancel }, '取消') : null)
+        loggingIn || onCancel
+          ? h('button', {
+            className: 'zs-onb-text', type: 'button',
+            onClick: () => { if (loggingIn) stop(); else onCancel?.() },
+          }, loggingIn ? '取消授权' : '取消')
+          : null,
+        webCapable
+          ? (loggingIn
+            ? (prompt?.url
+              ? h('a', { className: 'zs-onb-hint', href: prompt.url, target: '_blank', rel: 'noreferrer' },
+                prompt.code ? `等待授权(${prompt.code})` : '等待授权', h(Icon, { name: 'out', size: 11 }))
+              : h('span', { className: 'zs-onb-hint' }, '拉起授权中…'))
+            : h('button', { className: 'zs-onb-hint', type: 'button', onClick: startLogin, disabled: busy },
+              '一键鉴权登录', h(Icon, { name: 'out', size: 11 })))
+          : h('a', { className: 'zs-onb-hint', href: 'https://developer.zhihu.com/profile', target: '_blank', rel: 'noreferrer' },
+            '去开放平台申请', h(Icon, { name: 'out', size: 11 })))
     }
-
     function Setup({ status, onDone, onRefresh }) {
       const cliReady = Boolean(status?.cli?.found)
       const authReady = Boolean(status?.auth?.configured)
@@ -1463,10 +1508,16 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
               authReady ? '已配置' : '待配置',
               authReady && !editingSecret
                 ? `本机已保存 ${status?.auth?.masked ?? ''}，只写入系统钥匙串。`
-                : '在知乎开放平台个人中心申请 Access Secret，然后粘贴到这里。',
+                : canWebLogin(status?.cli?.version)
+                  ? '点击右侧一键鉴权登录，或在开放平台申请 Access Secret 后粘贴到这里。'
+                  : '在知乎开放平台个人中心申请 Access Secret，然后粘贴到这里。',
               showSecretForm
                 ? h(React.Fragment, null,
                   h(SecretForm, {
+                    cliVersion: status?.cli?.version,
+                    reauthorize: authReady,
+                    onLoggedIn: (body) => { setEditingSecret(false); setMessage(`已授权 ${body.masked ?? ''}`); onRefresh?.() },
+                    onError: setMessage,
                     value: secret,
                     onChange: setSecret,
                     onSubmit: submit,
@@ -1474,10 +1525,7 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
                     onCancel: authReady
                       ? () => { setEditingSecret(false); setSecret(''); setMessage(null) }
                       : null,
-                  }),
-                  h('div', { className: 'zs-onb-actions' },
-                    h('a', { className: 'zs-onb-hint', href: 'https://developer.zhihu.com/profile', target: '_blank', rel: 'noreferrer' },
-                      '去开放平台申请', h(Icon, { name: 'out', size: 11 }))))
+                  }))
                 : null,
               authReady && !editingSecret
                 ? h('button', { className: 'zs-onb-text', type: 'button', onClick: () => setEditingSecret(true) }, '更新 Secret')
@@ -2145,6 +2193,10 @@ body[data-ds-dark-theme] .zs-idx, body[data-ds-dark-theme] .zs-arrow { color:var
                   onChange: setSecret,
                   onSubmit: submitSecret,
                   busy: secretBusy,
+                  cliVersion: setup?.cli?.version,
+                  reauthorize: Boolean(auth?.configured),
+                  onLoggedIn: () => { setSecretOpen(false); setSecretSaved(true); setTimeout(() => setSecretSaved(false), 1600); onRefreshSetup?.() },
+                  onError: setSecretError,
                   onCancel: () => { setSecretOpen(false); setSecret(''); setSecretError(null) },
                 }),
                 secretError ? h('div', { className: 'zs-set-error' }, secretError) : null)

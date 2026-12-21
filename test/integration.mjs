@@ -384,6 +384,45 @@ async function main() {
   assert.ok(state.registered, 'webServer.register was called')
   const handler = state.registered.handler
 
+  const loginCli = join(dir, 'zhihu-login.mjs')
+  const loginSource = (waiting) => `#!/usr/bin/env node
+const args = process.argv.slice(2)
+if (args[0] === 'version') { console.log(JSON.stringify({ version: '0.8.0-beta.1' })); process.exit(0) }
+console.error('https://www.zhihu.com/oauth/authorize code: ABCD-EFGH')
+if (${waiting}) { console.log(process.pid); setInterval(() => {}, 1000) }
+else console.log(JSON.stringify({ ok: true, status: 'READY', credential: { verification: 'valid', source: 'keychain', masked: args.includes('--reauthorize') ? 'renewed' : 'initial' } }))
+`
+  for (const reauthorize of [false, true]) {
+    writeFileSync(loginCli, loginSource(false))
+    chmodSync(loginCli, 0o755)
+    const login = makeCtx(llm)
+    apply(login.ctx, { ...applyOptions, cliPath: loginCli })
+    const route = '/zsearch/api/setup/login' + (reauthorize ? '?reauthorize=1' : '')
+    const result = await runSse(login.state.registered.handler, route)
+    assert.equal(byName(result.events, 'prompt')[0].url, 'https://www.zhihu.com/oauth/authorize')
+    assert.equal(byName(result.events, 'prompt')[0].code, 'ABCD-EFGH')
+    assert.equal(byName(result.events, 'done')[0].masked, reauthorize ? 'renewed' : 'initial')
+    const denied = await runText(login.state.registered.handler, route, { 'sec-fetch-site': 'cross-site' })
+    assert.equal(denied.status, 403)
+    assert.match(denied.body, /origin_not_allowed/)
+  }
+  writeFileSync(loginCli, loginSource(true).replace('console.log(process.pid)', `require('node:fs').writeFileSync(${JSON.stringify(join(dir, 'login.pid'))}, String(process.pid))`).replace("const args =", "import { createRequire } from 'node:module'\nconst require = createRequire(import.meta.url)\nconst args ="))
+  const waitingLogin = makeCtx(llm)
+  apply(waitingLogin.ctx, { ...applyOptions, cliPath: loginCli })
+  let disconnect
+  const waiting = waitingLogin.state.registered.handler({ url: '/zsearch/api/setup/login', method: 'GET', socket: { remoteAddress: '127.0.0.1' }, on(event, fn) { if (event === 'close') disconnect = fn } }, { writeHead() {}, write() {}, end() {} })
+  let pid
+  try {
+    for (let attempt = 0; attempt < 100 && !pid; attempt++) {
+      try { pid = Number(readFileSync(join(dir, 'login.pid'), 'utf8')) } catch {}
+      if (!pid) await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    assert.ok(pid, 'login child is waiting')
+    disconnect()
+    await Promise.race([waiting, new Promise((_, reject) => setTimeout(() => reject(new Error('disconnect did not kill login')), 2000).unref())])
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  } finally { disconnect?.(); if (pid) { try { process.kill(pid) } catch {} } }
+
   const query = encodeURIComponent('测试问题')
   const first = await runSse(handler, `/zsearch/api/stream?q=${query}`)
   assert.equal(first.status, 200)
